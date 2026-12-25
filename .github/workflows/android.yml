@@ -5,6 +5,9 @@ on:
     branches: [ main ]
 permissions:
   contents: read
+concurrency:
+  group: ec-audio-flow-apk-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -27,7 +30,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon testDebugUnitTest assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: EC-Audio-FLOW-debug
