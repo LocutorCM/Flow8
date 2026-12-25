@@ -116,6 +116,9 @@ class MainActivity : Activity() {
         root.addView(text("LECTURA DE BANDA  ·  Hz / dB", 10f, 0xFF38BDF8.toInt()).apply { setPadding(0, dp(10), 0, dp(5)) })
         val bandReadouts = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; tag = "readouts" }
         root.addView(bandReadouts); addReadouts(bandReadouts)
+        root.addView(section("PROCESAMIENTO Y CONTROL"))
+        root.addView(text("Selecciona un canal con EQ en su tira. Los controles se envían directamente a la FLOW 8.", 10f, 0xFF91A5B9.toInt()))
+        addAdvancedControls(root)
         root.addView(section("MONITOR DE CONEXIÓN BLE"))
         logView = text("Esperando conexión con FLOW 8…", 9f, 0xFF91A5B9.toInt()).apply {
             setPadding(dp(10), dp(10), dp(10), dp(10)); setBackgroundColor(0xFF0E1A28.toInt())
@@ -226,7 +229,7 @@ class MainActivity : Activity() {
 
     private fun formatHz(hz: Int) = if (hz >= 1000) "${hz/1000}k" else "${hz} Hz"
     private fun refreshEq() {
-        val mainBus = selectedStrip == 0x0f || selectedStrip == 0x0a || selectedStrip == 0x0b
+        val mainBus = isBusStrip(selectedStrip)
         val count = if (mainBus) 9 else 4
         eqValues = eqByStrip.getOrPut(selectedStrip) { IntArray(count) { 64 } }
         eqTitle?.text = "${stripName(selectedStrip)} · $count BANDAS"
@@ -271,7 +274,7 @@ class MainActivity : Activity() {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         private val labels = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(10).toFloat() }
         private var active = -1
-        private fun frequencies() = if (selectedStrip == 0x0f || selectedStrip == 0x0a || selectedStrip == 0x0b) geqHz else channelHz
+        private fun frequencies() = if (isBusStrip(selectedStrip)) geqHz else channelHz
         private fun x(i: Int, w: Float): Float { val n = frequencies().size; return if(n==1) w/2 else dp(18) + i*(w-dp(36))/(n-1) }
         private fun y(db: Float, top: Float, bottom: Float) = top + (15f-db)/30f*(bottom-top)
         override fun onDraw(c: Canvas) {
@@ -325,13 +328,100 @@ class MainActivity : Activity() {
     }
     private fun sendEqBand(index: Int, midi: Int) {
         if(!ready) return
-        val mainBus=selectedStrip==0x0f || selectedStrip==0x0a || selectedStrip==0x0b
+        val mainBus=isBusStrip(selectedStrip)
         val hz=if(mainBus) geqHz[index] else channelHz[index]
         val value=eqBle[midi.coerceIn(0,127)]
         val hi=(hz shr 8).toByte(); val lo=(hz and 255).toByte()
         val payload=if(mainBus) byteArrayOf(0x03,0x01,selectedStrip.toByte(),index.toByte(),hi,lo,0x08,value.toByte())
                     else byteArrayOf(0x09,0x01,selectedStrip.toByte(),index.toByte(),hi,lo,(if(index==0||index==3)0 else 6).toByte(),value.toByte())
         sendFrame(payload)
+    }
+
+
+    private fun addAdvancedControls(root: LinearLayout) {
+        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun control(label: String, action: () -> Unit) {
+            row1.addView(Button(this).apply { text = label; textSize = 9f; isAllCaps = false; setOnClickListener(action) },
+                LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
+        }
+        control("GAIN") { valueDialog("Preamp Gain · ${stripName(selectedStrip)}", 0, 255, 128, "Nivel") { v ->
+            if (isInputStrip(selectedStrip)) sendOrExplain(byteArrayOf(0x02, 0x01, selectedStrip.toByte(), v.toByte()))
+            else appendLog("Preamp Gain solo está disponible en canales de entrada.")
+        } }
+        control("LOW CUT") { valueDialog("Low Cut · Hz", 20, 600, 100, "Frecuencia") { hz ->
+            if (isInputStrip(selectedStrip)) sendOrExplain(byteArrayOf(0x04, 0x01, selectedStrip.toByte(), (hz shr 8).toByte(), (hz and 255).toByte()))
+            else appendLog("Low Cut solo está disponible en canales de entrada.")
+        } }
+        control("COMP") { valueDialog("Compresor · ${stripName(selectedStrip)}", 0, 127, 0, "Cantidad") { v ->
+            if (isInputStrip(selectedStrip)) sendOrExplain(byteArrayOf(0x13, 0x01, selectedStrip.toByte(), v.toByte()))
+            else appendLog("El compresor se controla por canal de entrada.")
+        } }
+        root.addView(row1)
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun button(label: String, action: () -> Unit) {
+            row2.addView(Button(this).apply { text = label; textSize = 9f; isAllCaps = false; setOnClickListener(action) },
+                LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
+        }
+        button("PAN") { valueDialog("Panorama · ${stripName(selectedStrip)}", 0, 127, 64, "L  ←  →  R") { v ->
+            if (isInputStrip(selectedStrip)) sendOrExplain(byteArrayOf(0x00, 0x01, selectedStrip.toByte(), v.toByte()))
+            else appendLog("Panorama disponible en canales de entrada.")
+        } }
+        button("+48V") {
+            if (selectedStrip !in 0..1) appendLog("Phantom +48V solo está disponible en MIC 1 y MIC 2.")
+            else confirmToggle("Phantom +48V · ${stripName(selectedStrip)}", "Enviar alimentación phantom a esta entrada?") { enabled ->
+                sendOrExplain(byteArrayOf(0x15, 0x01, selectedStrip.toByte(), (if (enabled) 1 else 0).toByte()))
+            }
+        }
+        button("LIMITER") { valueDialog("Limitador · ${stripName(selectedStrip)}", 0, 127, 0, "Cantidad") { v ->
+            if (isBusStrip(selectedStrip)) sendOrExplain(byteArrayOf(0x14, 0x01, selectedStrip.toByte(), v.toByte()))
+            else appendLog("Selecciona MAIN, MON 1 o MON 2 para ajustar el limitador.")
+        } }
+        root.addView(row2)
+        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row3.addView(Button(this).apply {
+            text = "FX PRESET"; textSize = 9f; isAllCaps = false
+            setOnClickListener {
+                val options = arrayOf("FX 1 · Preset 1", "FX 1 · Preset 2", "FX 1 · Preset 3", "FX 1 · Preset 4", "FX 2 · Preset 1", "FX 2 · Preset 2", "FX 2 · Preset 3", "FX 2 · Preset 4")
+                AlertDialog.Builder(this@MainActivity).setTitle("Seleccionar preset FX")
+                    .setItems(options) { _, which ->
+                        val fx = if (which < 4) 0x0c else 0x0d
+                        sendOrExplain(byteArrayOf(0x31, 0x01, fx.toByte(), (which % 4).toByte()))
+                    }.show()
+            }
+        }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
+        row3.addView(Button(this).apply {
+            text = "SNAPSHOT"; textSize = 9f; isAllCaps = false
+            setOnClickListener {
+                val names = Array(16) { "Snapshot ${it + 1}" }
+                AlertDialog.Builder(this@MainActivity).setTitle("Cargar snapshot")
+                    .setItems(names) { _, which -> sendOrExplain(byteArrayOf(0x20, 0x01, which.toByte())) }.show()
+            }
+        }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
+        root.addView(row3)
+    }
+
+    private fun isInputStrip(id: Int) = id in 0x00..0x06
+    private fun isBusStrip(id: Int) = id in 0x0a..0x0f
+    private fun sendOrExplain(payload: ByteArray) {
+        if (ready) sendFrame(payload) else appendLog("Conecta y empareja la FLOW 8 antes de enviar controles.")
+    }
+    private fun valueDialog(title: String, min: Int, max: Int, initial: Int, caption: String, onApply: (Int) -> Unit) {
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(12), dp(22), dp(4)) }
+        val valueLabel = text("$caption: $initial", 14f, Color.WHITE)
+        val slider = SeekBar(this).apply { this.max = max - min; progress = (initial - min).coerceIn(0, max - min) }
+        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, progress: Int, fromUser: Boolean) { valueLabel.text = "$caption: ${progress + min}" }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        layout.addView(valueLabel); layout.addView(slider)
+        AlertDialog.Builder(this).setTitle(title).setView(layout).setNegativeButton("CANCELAR", null)
+            .setPositiveButton("ENVIAR") { _, _ -> onApply(slider.progress + min) }.show()
+    }
+    private fun confirmToggle(title: String, message: String, onApply: (Boolean) -> Unit) {
+        AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("CANCELAR", null)
+            .setPositiveButton("ACTIVAR") { _, _ -> onApply(true) }
+            .setNeutralButton("DESACTIVAR") { _, _ -> onApply(false) }.show()
     }
 
     private fun requestBlePermissions() {
