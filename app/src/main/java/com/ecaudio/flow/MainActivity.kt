@@ -2,6 +2,7 @@ package com.ecaudio.flow
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.bluetooth.*
 import android.bluetooth.le.*
 import android.content.Context
