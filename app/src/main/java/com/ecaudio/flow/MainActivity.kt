@@ -382,11 +382,11 @@ class MainActivity : Activity() {
         row3.addView(Button(this).apply {
             text = "FX PRESET"; textSize = 9f; isAllCaps = false
             setOnClickListener {
-                val options = arrayOf("FX 1 · Preset 1", "FX 1 · Preset 2", "FX 1 · Preset 3", "FX 1 · Preset 4", "FX 2 · Preset 1", "FX 2 · Preset 2", "FX 2 · Preset 3", "FX 2 · Preset 4")
+                val options = Array(32) { index -> "FX ${if (index < 16) 1 else 2} · Preset ${(index % 16) + 1}" }
                 AlertDialog.Builder(this@MainActivity).setTitle("Seleccionar preset FX")
                     .setItems(options) { _, which ->
-                        val fx = if (which < 4) 0x0c else 0x0d
-                        sendOrExplain(byteArrayOf(0x31, 0x01, fx.toByte(), (which % 4).toByte()))
+                        val fx = if (which < 16) 0x0c else 0x0d
+                        sendOrExplain(byteArrayOf(0x31, 0x01, fx.toByte(), (which % 16).toByte()))
                     }.show()
             }
         }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
