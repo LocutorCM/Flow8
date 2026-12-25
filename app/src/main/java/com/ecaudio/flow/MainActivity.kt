@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     private var writing = false
     private var selectedStrip = 0x0f
     private var eqValues = IntArray(9) { 64 }
+    private val eqByStrip = mutableMapOf<Int, IntArray>()
     private var eqView: EqGraph? = null
     private var eqTitle: TextView? = null
     private val prefs by lazy { getSharedPreferences("ec_flow", Context.MODE_PRIVATE) }
@@ -90,7 +91,7 @@ class MainActivity : Activity() {
         root.addView(section("ECUALIZADOR GRÁFICO"))
         eqTitle = text("MAIN · 9 BANDAS · 63 Hz – 16 kHz", 13f, Color.WHITE)
         root.addView(eqTitle)
-        root.addView(text("Arrastra cada punto verticalmente para aumentar o reducir dB. Las frecuencias son las bandas fijas del hardware FLOW 8.", 11f, Color.LTGRAY).apply { setPadding(0, dp(5), 0, dp(8)) })
+        root.addView(text("Arrastra cada punto verticalmente para ajustar la ganancia. La FLOW 8 fija las frecuencias: 4 bandas en canales y 9 en MAIN/monitores.", 11f, Color.LTGRAY).apply { setPadding(0, dp(5), 0, dp(8)) })
         eqView = EqGraph(this)
         root.addView(eqView, LinearLayout.LayoutParams(-1, dp(260)))
         root.addView(text("BANDAS  ·  GANANCIA", 11f, Color.rgb(65,190,255)).apply { setPadding(0, dp(8), 0, dp(4)) })
@@ -131,7 +132,7 @@ class MainActivity : Activity() {
     private fun refreshEq() {
         val mainBus = selectedStrip == 0x0f || selectedStrip == 0x0a || selectedStrip == 0x0b
         val count = if (mainBus) 9 else 4
-        eqValues = IntArray(count) { 64 }
+        eqValues = eqByStrip.getOrPut(selectedStrip) { IntArray(count) { 64 } }
         eqTitle?.text = "${stripName(selectedStrip)} · $count BANDAS"
         eqView?.invalidate()
         val readouts = findViewById<View>(android.R.id.content)?.let { findTag(it, "readouts") }
@@ -213,7 +214,7 @@ class MainActivity : Activity() {
                 MotionEvent.ACTION_MOVE -> if(active>=0) {
                     val db=((15f-(e.y-top)/(bottom-top)*30f).coerceIn(-15f,15f))
                     val midi=(64+db*4).roundToInt().coerceIn(4,124)
-                    if(eqValues[active]!=midi) { eqValues[active]=midi; sendEqBand(active,midi); updateReadouts(); invalidate() }
+                    if(eqValues[active]!=midi) { eqValues[active]=midi; eqByStrip[selectedStrip]=eqValues.copyOf(); sendEqBand(active,midi); updateReadouts(); invalidate() }
                     return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { active=-1; parent?.requestDisallowInterceptTouchEvent(false); invalidate(); return true }
