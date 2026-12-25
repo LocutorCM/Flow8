@@ -531,7 +531,7 @@ class MainActivity : Activity() {
     }
     private fun confirmToggle(title: String, message: String, onApply: (Boolean) -> Unit) {
         val dialog = AlertDialog.Builder(this).setTitle(title).setMessage(
-            "$message\\n\\nPor seguridad, mantén pulsado ACTIVAR durante 2 segundos."
+            "$message\n\nPor seguridad, mantén pulsado ACTIVAR durante 2 segundos."
         ).setNegativeButton("CANCELAR", null)
             .setPositiveButton("MANTENER 2 s PARA ACTIVAR", null)
             .setNeutralButton("DESACTIVAR") { _, _ -> onApply(false) }
