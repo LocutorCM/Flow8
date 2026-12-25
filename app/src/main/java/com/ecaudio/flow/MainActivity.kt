@@ -8,6 +8,7 @@ import android.bluetooth.le.*
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.*
+import android.media.midi.MidiDeviceInfo
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -27,6 +28,8 @@ class MainActivity : Activity() {
     private var scanner: BluetoothLeScanner? = null
     private var statusView: TextView? = null
     private var logView: TextView? = null
+    private var midiStatusView: TextView? = null
+    private var midiController: Flow8MidiController? = null
     private var ready = false
     private val writeQueue = ArrayDeque<ByteArray>()
     private var writing = false
@@ -51,6 +54,9 @@ class MainActivity : Activity() {
             prefs.edit().putString("client_id", it.joinToString(",") { b -> (b.toInt() and 255).toString() }).apply()
         }
         buildUi()
+        midiController = Flow8MidiController(this) { message ->
+            runOnUiThread { midiStatusView?.text = message; appendLog(message) }
+        }
         requestBlePermissions()
     }
 
@@ -120,6 +126,14 @@ class MainActivity : Activity() {
         root.addView(section("PROCESAMIENTO Y CONTROL"))
         root.addView(text("Selecciona un canal con EQ en su tira. Los controles se envían directamente a la FLOW 8.", 10f, 0xFF91A5B9.toInt()))
         addAdvancedControls(root)
+        root.addView(section("USB MIDI · CONTROL DIRECTO"))
+        midiStatusView = text("USB MIDI no conectado · requiere cable OTG compatible", 10f, 0xFF91A5B9.toInt())
+        root.addView(midiStatusView)
+        root.addView(Button(this).apply {
+            text = "CONECTAR FLOW 8 POR USB MIDI"; isAllCaps = false
+            setOnClickListener { midiController?.connectBestAvailable() }
+        })
+        root.addView(text("MIDI USB permite enviar faders, mute/solo, panorama, ganancia, low cut, compresión, EQ de canal, envíos, phantom, limitador, presets FX y snapshots. No ofrece retorno MIDI de estado.", 9f, 0xFF8297AD.toInt()))
         root.addView(section("MONITOR DE CONEXIÓN BLE"))
         logView = text("Esperando conexión con FLOW 8…", 9f, 0xFF91A5B9.toInt()).apply {
             setPadding(dp(10), dp(10), dp(10), dp(10)); setBackgroundColor(0xFF0E1A28.toInt())
@@ -142,6 +156,7 @@ class MainActivity : Activity() {
             value = 180
             onValueChanged = { v ->
                 readout.text = if (v == 0) "−∞ dB" else String.format("%+.1f dB", (v - 180) / 10f)
+                midiChannelForStrip(strip)?.let { sendMidiCc(it, 7, (v * 127f / 255f).roundToInt()) }
                 if (ready) sendFrame(byteArrayOf(0x06, 0x01, strip.toByte(), selectedBusTarget.toByte(), v.toByte()))
             }
         }
@@ -152,7 +167,8 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val active = tag != true; tag = active
                 setTextColor(if (active) 0xFFFF6969.toInt() else Color.WHITE)
-                if (ready) sendFrame(byteArrayOf(0x08, 0x01, strip.toByte(), (if (active) 1 else 0).toByte())) else appendLog("Conecta primero.")
+                midiChannelForStrip(strip)?.let { sendMidiCc(it, 5, if (active) 127 else 0) }
+                if (ready) sendFrame(byteArrayOf(0x08, 0x01, strip.toByte(), (if (active) 1 else 0).toByte())) else if (midiController?.isConnected() != true) appendLog("Conecta BLE o USB MIDI primero.")
             }
         }, LinearLayout.LayoutParams(0, dp(34), 1f))
         buttons.addView(Button(this).apply {
@@ -160,7 +176,8 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val active = tag != true; tag = active
                 setTextColor(if (active) 0xFFFFD166.toInt() else Color.WHITE)
-                if (ready) sendFrame(byteArrayOf(0x01, 0x01, strip.toByte(), (if (active) 1 else 0).toByte())) else appendLog("Conecta primero.")
+                midiChannelForStrip(strip)?.let { sendMidiCc(it, 6, if (active) 127 else 0) }
+                if (ready) sendFrame(byteArrayOf(0x01, 0x01, strip.toByte(), (if (active) 1 else 0).toByte())) else if (midiController?.isConnected() != true) appendLog("Conecta BLE o USB MIDI primero.")
             }
         }, LinearLayout.LayoutParams(0, dp(34), 1f))
         panel.addView(buttons)
@@ -314,7 +331,12 @@ class MainActivity : Activity() {
                 MotionEvent.ACTION_MOVE -> if(active>=0) {
                     val db=((15f-(e.y-top)/(bottom-top)*30f).coerceIn(-15f,15f))
                     val midi=(64+db*4).roundToInt().coerceIn(4,124)
-                    if(eqValues[active]!=midi) { eqValues[active]=midi; eqByStrip[selectedStrip]=eqValues.copyOf(); sendEqBand(active,midi); updateReadouts(); invalidate() }
+                    if(eqValues[active]!=midi) {
+                        eqValues[active]=midi; eqByStrip[selectedStrip]=eqValues.copyOf()
+                        sendEqBand(active,midi)
+                        if (!isBusStrip(selectedStrip) && selectedStrip in 0..6) sendMidiCc(selectedStrip + 1, active + 1, midi.coerceIn(0,127))
+                        updateReadouts(); invalidate()
+                    }
                     return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { active=-1; parent?.requestDisallowInterceptTouchEvent(false); invalidate(); return true }
@@ -346,15 +368,24 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
         }
         control("GAIN") { valueDialog("Preamp Gain · ${stripName(selectedStrip)}", 0, 255, 128, "Nivel") { v ->
-            if (isInputStrip(selectedStrip)) sendOrExplain(byteArrayOf(0x02, 0x01, selectedStrip.toByte(), v.toByte()))
+            if (isInputStrip(selectedStrip)) {
+                sendOrExplain(byteArrayOf(0x02, 0x01, selectedStrip.toByte(), v.toByte()), true)
+                sendMidiCc(selectedStrip + 1, 8, (v * 127f / 255f).roundToInt())
+            }
             else appendLog("Preamp Gain solo está disponible en canales de entrada.")
         } }
         control("LOW CUT") { valueDialog("Low Cut · Hz", 20, 600, 100, "Frecuencia") { hz ->
-            if (isInputStrip(selectedStrip)) sendOrExplain(byteArrayOf(0x04, 0x01, selectedStrip.toByte(), (hz shr 8).toByte(), (hz and 255).toByte()))
+            if (isInputStrip(selectedStrip)) {
+                sendOrExplain(byteArrayOf(0x04, 0x01, selectedStrip.toByte(), (hz shr 8).toByte(), (hz and 255).toByte()), true)
+                sendMidiCc(selectedStrip + 1, 9, (((hz - 20) * 127f) / 580f).roundToInt().coerceIn(0,127))
+            }
             else appendLog("Low Cut solo está disponible en canales de entrada.")
         } }
         control("COMP") { valueDialog("Compresor · ${stripName(selectedStrip)}", 0, 127, 0, "Cantidad") { v ->
-            if (isInputStrip(selectedStrip)) sendOrExplain(byteArrayOf(0x13, 0x01, selectedStrip.toByte(), v.toByte()))
+            if (isInputStrip(selectedStrip)) {
+                sendOrExplain(byteArrayOf(0x13, 0x01, selectedStrip.toByte(), v.toByte()), true)
+                sendMidiCc(selectedStrip + 1, 11, v)
+            }
             else appendLog("El compresor se controla por canal de entrada.")
         } }
         root.addView(row1)
@@ -364,17 +395,24 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
         }
         button("PAN") { valueDialog("Panorama · ${stripName(selectedStrip)}", 0, 127, 64, "L  ←  →  R") { v ->
-            if (isInputStrip(selectedStrip)) sendOrExplain(byteArrayOf(0x00, 0x01, selectedStrip.toByte(), v.toByte()))
+            if (isInputStrip(selectedStrip)) {
+                sendOrExplain(byteArrayOf(0x00, 0x01, selectedStrip.toByte(), v.toByte()), true)
+                sendMidiCc(selectedStrip + 1, 10, v)
+            }
             else appendLog("Panorama disponible en canales de entrada.")
         } }
         button("+48V") {
             if (selectedStrip !in 0..1) appendLog("Phantom +48V solo está disponible en MIC 1 y MIC 2.")
             else confirmToggle("Phantom +48V · ${stripName(selectedStrip)}", "Enviar alimentación phantom a esta entrada?") { enabled ->
-                sendOrExplain(byteArrayOf(0x15, 0x01, selectedStrip.toByte(), (if (enabled) 1 else 0).toByte()))
+                sendOrExplain(byteArrayOf(0x15, 0x01, selectedStrip.toByte(), (if (enabled) 1 else 0).toByte()), true)
+                sendMidiCc(selectedStrip + 1, 12, if (enabled) 127 else 0)
             }
         }
         button("LIMITER") { valueDialog("Limitador · ${stripName(selectedStrip)}", 0, 127, 0, "Cantidad") { v ->
-            if (isBusStrip(selectedStrip)) sendOrExplain(byteArrayOf(0x14, 0x01, selectedStrip.toByte(), v.toByte()))
+            if (isBusStrip(selectedStrip)) {
+                sendOrExplain(byteArrayOf(0x14, 0x01, selectedStrip.toByte(), v.toByte()), true)
+                midiChannelForStrip(selectedStrip)?.let { sendMidiCc(it, 8, v) }
+            }
             else appendLog("Selecciona MAIN, MON 1 o MON 2 para ajustar el limitador.")
         } }
         root.addView(row2)
@@ -386,7 +424,8 @@ class MainActivity : Activity() {
                 AlertDialog.Builder(this@MainActivity).setTitle("Seleccionar preset FX")
                     .setItems(options) { _, which ->
                         val fx = if (which < 16) 0x0c else 0x0d
-                        sendOrExplain(byteArrayOf(0x31, 0x01, fx.toByte(), (which % 16).toByte()))
+                        sendOrExplain(byteArrayOf(0x31, 0x01, fx.toByte(), (which % 16).toByte()), true)
+                        midiController?.sendProgramChange(if (which < 16) 14 else 15, which % 16)
                     }.show()
             }
         }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
@@ -395,7 +434,10 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val names = Array(16) { "Snapshot ${it + 1}" }
                 AlertDialog.Builder(this@MainActivity).setTitle("Cargar snapshot")
-                    .setItems(names) { _, which -> sendOrExplain(byteArrayOf(0x20, 0x01, which.toByte())) }.show()
+                    .setItems(names) { _, which ->
+                        sendOrExplain(byteArrayOf(0x20, 0x01, which.toByte()), true)
+                        midiController?.sendProgramChange(16, which)
+                    }.show()
             }
         }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
         root.addView(row3)
@@ -403,8 +445,22 @@ class MainActivity : Activity() {
 
     private fun isInputStrip(id: Int) = id in 0x00..0x06
     private fun isBusStrip(id: Int) = id in 0x0a..0x0f
-    private fun sendOrExplain(payload: ByteArray) {
-        if (ready) sendFrame(payload) else appendLog("Conecta y empareja la FLOW 8 antes de enviar controles.")
+    private fun midiChannelForStrip(id: Int): Int? = when (id) {
+        in 0..6 -> id + 1
+        0x0f -> 8
+        0x0a -> 9
+        0x0b -> 10
+        0x0c -> 11
+        0x0d -> 12
+        else -> null
+    }
+    private fun sendMidiCc(channel: Int, controller: Int, value: Int) {
+        midiController?.sendControlChange(channel, controller, value.coerceIn(0,127))
+    }
+    private fun sendOrExplain(payload: ByteArray, midiEquivalentAvailable: Boolean = false) {
+        if (ready) sendFrame(payload)
+        else if (!midiEquivalentAvailable || midiController?.isConnected() != true)
+            appendLog("Este comando requiere BLE o un control MIDI USB compatible.")
     }
     private fun valueDialog(title: String, min: Int, max: Int, initial: Int, caption: String, onApply: (Int) -> Unit) {
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(12), dp(22), dp(4)) }
@@ -521,5 +577,5 @@ class MainActivity : Activity() {
     private fun setStatus(s:String) { statusView?.text=s }
     private fun appendLog(s:String) { logView?.text=((logView?.text?.toString() ?: "")+"\n"+s).takeLast(1800) }
     private fun closeGatt() { ready=false; characteristic=null; writeQueue.clear(); writing=false; gatt?.disconnect(); gatt?.close(); gatt=null; setStatus("Desconectado") }
-    override fun onDestroy() { closeGatt(); super.onDestroy() }
+    override fun onDestroy() { midiController?.close(); closeGatt(); super.onDestroy() }
 }
