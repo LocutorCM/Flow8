@@ -134,7 +134,7 @@ class MainActivity : Activity() {
         eqValues = IntArray(count) { 64 }
         eqTitle?.text = "${stripName(selectedStrip)} · $count BANDAS"
         eqView?.invalidate()
-        val readouts = findViewById<LinearLayout>(android.R.id.content)?.let { findTag(it, "readouts") }
+        val readouts = findViewById<View>(android.R.id.content)?.let { findTag(it, "readouts") }
         if (readouts != null) addReadouts(readouts)
     }
     private fun findTag(v: android.view.View, value: String): LinearLayout? {
@@ -223,7 +223,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateReadouts() {
-        val root=findViewById<LinearLayout>(android.R.id.content)?.let { findTag(it,"readouts") }
+        val root=findViewById<View>(android.R.id.content)?.let { findTag(it,"readouts") }
         if(root!=null) addReadouts(root)
     }
     private fun sendEqBand(index: Int, midi: Int) {
