@@ -11,6 +11,7 @@ import android.graphics.*
 import android.media.midi.MidiDeviceInfo
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -529,9 +530,44 @@ class MainActivity : Activity() {
             .setPositiveButton("ENVIAR") { _, _ -> onApply(slider.progress + min) }.show()
     }
     private fun confirmToggle(title: String, message: String, onApply: (Boolean) -> Unit) {
-        AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("CANCELAR", null)
-            .setPositiveButton("ACTIVAR") { _, _ -> onApply(true) }
-            .setNeutralButton("DESACTIVAR") { _, _ -> onApply(false) }.show()
+        val dialog = AlertDialog.Builder(this).setTitle(title).setMessage(
+            "$message\\n\\nPor seguridad, mantén pulsado ACTIVAR durante 2 segundos."
+        ).setNegativeButton("CANCELAR", null)
+            .setPositiveButton("MANTENER 2 s PARA ACTIVAR", null)
+            .setNeutralButton("DESACTIVAR") { _, _ -> onApply(false) }
+            .create()
+        dialog.setOnShowListener {
+            val activate = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            activate.setOnClickListener { /* La activación se gestiona por pulsación sostenida. */ }
+            var downAt = 0L
+            activate.setOnTouchListener { _, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downAt = SystemClock.elapsedRealtime()
+                        activate.text = "MANTÉN…"
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val heldMs = SystemClock.elapsedRealtime() - downAt
+                        activate.text = "MANTENER 2 s PARA ACTIVAR"
+                        if (heldMs >= 2000L) {
+                            onApply(true)
+                            dialog.dismiss()
+                        } else {
+                            Toast.makeText(this, "Mantén pulsado 2 segundos para activar +48 V.", Toast.LENGTH_SHORT).show()
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        downAt = 0L
+                        activate.text = "MANTENER 2 s PARA ACTIVAR"
+                        true
+                    }
+                    else -> true
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun requestBlePermissions() {
