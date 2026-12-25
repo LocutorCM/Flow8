@@ -93,7 +93,7 @@ class MainActivity : Activity() {
         listOf("MAIN" to 0x0f, "MON 1" to 0x0a, "MON 2" to 0x0b, "FX 1" to 0x0c, "FX 2" to 0x0d).forEach { (label, target) ->
             buses.addView(Button(this).apply {
                 text = label; textSize = 9f; isAllCaps = false
-                setOnClickListener { selectedBusTarget = target; appendLog("Bus seleccionado: " + label); refreshEq() }
+                setOnClickListener { selectedBusTarget = target; selectedStrip = target; appendLog("Bus seleccionado: " + label); refreshEq() }
                 setTextColor(if (target == selectedBusTarget) 0xFF38BDF8.toInt() else Color.WHITE)
             }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         }
