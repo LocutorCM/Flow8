@@ -101,7 +101,8 @@ class MainActivity : Activity() {
         root.addView(section("CANALES  ·  FADERS"))
         root.addView(text("M = Mute   S = Solo   EQ = editar ecualización. Los faders controlan el bus seleccionado.", 10f, 0xFF91A5B9.toInt()).apply { setPadding(0, 0, 0, dp(8)) })
         val channelRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val strips = listOf("CH 1" to 0x00, "CH 2" to 0x01, "CH 3" to 0x02, "CH 4" to 0x03, "CH 5/6" to 0x04, "CH 7/8" to 0x05, "USB/BT" to 0x06, "MAIN" to 0x0f)
+        val busMasterName = when (selectedBusTarget) { 0x0a -> "MON 1"; 0x0b -> "MON 2"; 0x0c -> "FX 1"; 0x0d -> "FX 2"; else -> "MAIN" }
+        val strips = listOf("CH 1" to 0x00, "CH 2" to 0x01, "CH 3" to 0x02, "CH 4" to 0x03, "CH 5/6" to 0x04, "CH 7/8" to 0x05, "USB/BT" to 0x06, busMasterName to selectedBusTarget)
         strips.forEach { (name, id) ->
             channelRow.addView(createFaderStrip(name, id), LinearLayout.LayoutParams(dp(94), dp(300)).apply { setMargins(dp(3), 0, dp(3), 0) })
         }
