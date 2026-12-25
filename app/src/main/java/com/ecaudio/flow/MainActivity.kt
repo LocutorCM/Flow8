@@ -441,6 +441,59 @@ class MainActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
         root.addView(row3)
+
+        val row4 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun sendButton(label: String, cc: Int) {
+            row4.addView(Button(this).apply {
+                text = label; textSize = 8f; isAllCaps = false
+                setOnClickListener {
+                    if (!isInputStrip(selectedStrip)) {
+                        appendLog("Los envíos FX/MON se ajustan desde canales de entrada.")
+                    } else {
+                        valueDialog("$label · ${stripName(selectedStrip)}", 0, 127, 0, "Nivel MIDI") { value ->
+                            sendMidiCc(selectedStrip + 1, cc, value)
+                            appendLog("$label enviado por USB MIDI.")
+                        }
+                    }
+                }
+            }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
+        }
+        sendButton("MON 1", 14)
+        sendButton("MON 2", 15)
+        sendButton("FX 1", 16)
+        sendButton("FX 2", 17)
+        root.addView(row4)
+
+        val row5 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row5.addView(Button(this).apply {
+            text = "MAIN BALANCE"; textSize = 8f; isAllCaps = false
+            setOnClickListener {
+                if (selectedStrip != 0x0f) appendLog("Selecciona MAIN para ajustar balance.")
+                else valueDialog("Balance MAIN", 0, 127, 64, "L ← Centro → R") { value ->
+                    sendMidiCc(8, 10, value)
+                    appendLog("Balance MAIN enviado por USB MIDI.")
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
+        row5.addView(Button(this).apply {
+            text = "FX PARAM 1"; textSize = 8f; isAllCaps = false
+            setOnClickListener {
+                valueDialog("FX PARAM 1", 0, 127, 0, "Valor") { value ->
+                    val fxChannel = if (selectedStrip == 0x0d) 15 else 14
+                    sendMidiCc(fxChannel, 1, value)
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
+        row5.addView(Button(this).apply {
+            text = "FX PARAM 2"; textSize = 8f; isAllCaps = false
+            setOnClickListener {
+                valueDialog("FX PARAM 2", 0, 127, 0, "Valor") { value ->
+                    val fxChannel = if (selectedStrip == 0x0d) 15 else 14
+                    sendMidiCc(fxChannel, 2, value)
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
+        root.addView(row5)
     }
 
     private fun isInputStrip(id: Int) = id in 0x00..0x06
