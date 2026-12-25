@@ -342,7 +342,7 @@ class MainActivity : Activity() {
     private fun addAdvancedControls(root: LinearLayout) {
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun control(label: String, action: () -> Unit) {
-            row1.addView(Button(this).apply { text = label; textSize = 9f; isAllCaps = false; setOnClickListener(action) },
+            row1.addView(Button(this).apply { text = label; textSize = 9f; isAllCaps = false; setOnClickListener { action() } },
                 LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
         }
         control("GAIN") { valueDialog("Preamp Gain · ${stripName(selectedStrip)}", 0, 255, 128, "Nivel") { v ->
@@ -360,7 +360,7 @@ class MainActivity : Activity() {
         root.addView(row1)
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun button(label: String, action: () -> Unit) {
-            row2.addView(Button(this).apply { text = label; textSize = 9f; isAllCaps = false; setOnClickListener(action) },
+            row2.addView(Button(this).apply { text = label; textSize = 9f; isAllCaps = false; setOnClickListener { action() } },
                 LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
         }
         button("PAN") { valueDialog("Panorama · ${stripName(selectedStrip)}", 0, 127, 64, "L  ←  →  R") { v ->
