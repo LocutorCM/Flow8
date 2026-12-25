@@ -30,6 +30,7 @@ class MainActivity : Activity() {
     private val writeQueue = ArrayDeque<ByteArray>()
     private var writing = false
     private var selectedStrip = 0x0f
+    private var selectedBusTarget = 0x0f
     private var eqValues = IntArray(9) { 64 }
     private val eqByStrip = mutableMapOf<Int, IntArray>()
     private var eqView: EqGraph? = null
@@ -56,54 +57,148 @@ class MainActivity : Activity() {
     private fun text(s: String, size: Float, color: Int) = TextView(this).apply {
         text = s; textSize = size; setTextColor(color)
     }
+
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(18), dp(16), dp(18))
-            setBackgroundColor(Color.rgb(5, 13, 25))
+            setPadding(dp(12), dp(12), dp(12), dp(18))
+            setBackgroundColor(0xFF070D16.toInt())
         }
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         header.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(text("EC AUDIO", 12f, Color.rgb(56,190,255)))
-            addView(text("FLOW CONTROL", 23f, Color.WHITE))
+            addView(text("EC AUDIO", 11f, 0xFF38BDF8.toInt()))
+            addView(text("FLOW", 26f, Color.WHITE).apply { typeface = Typeface.DEFAULT_BOLD })
+            addView(text("DIGITAL MIXER", 9f, 0xFF8297AD.toInt()))
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        val connect = Button(this).apply {
-            text = "CONECTAR"
-            setOnClickListener { if (ready) closeGatt() else startScan() }
-        }
-        header.addView(connect)
+        val connectBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
+        statusView = text("● OFFLINE", 10f, 0xFFFFB454.toInt())
+        connectBox.addView(statusView)
+        connectBox.addView(Button(this).apply { text = "CONECTAR"; textSize = 10f; setOnClickListener { if (ready) closeGatt() else startScan() } })
+        header.addView(connectBox)
         root.addView(header)
-        statusView = text("●  Desconectado · Bluetooth listo", 12f, Color.rgb(92,190,230)).apply { setPadding(0, dp(12), 0, dp(12)) }
-        root.addView(statusView)
-        root.addView(section("MEZCLADORA"))
-        val strips = listOf("CH 1" to 0x00, "CH 2" to 0x01, "CH 3" to 0x02, "CH 4" to 0x03,
-            "CH 5/6" to 0x04, "CH 7/8" to 0x05, "USB/BT" to 0x06, "MAIN" to 0x0f)
-        val stripRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        strips.forEach { (name, id) ->
-            stripRow.addView(Button(this).apply {
-                text = name
-                textSize = 10f
-                setOnClickListener { selectedStrip = id; refreshEq() }
-            }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        root.addView(section("MIXER  /  STAGE"))
+        val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("MIXER", "STAGE", "CONFIG").forEachIndexed { i, s ->
+            nav.addView(TextView(this).apply {
+                text = s; gravity = Gravity.CENTER; textSize = 11f
+                setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+                setBackgroundColor(if (i == 0) 0xFF164568.toInt() else 0xFF142131.toInt())
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         }
-        root.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(stripRow) })
-        root.addView(section("ECUALIZADOR GRÁFICO"))
-        eqTitle = text("MAIN · 9 BANDAS · 63 Hz – 16 kHz", 13f, Color.WHITE)
+        root.addView(nav)
+        root.addView(section("BUS DE MEZCLA"))
+        val buses = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("MAIN" to 0x0f, "MON 1" to 0x0a, "MON 2" to 0x0b, "FX 1" to 0x0c, "FX 2" to 0x0d).forEach { (label, target) ->
+            buses.addView(Button(this).apply {
+                text = label; textSize = 9f; isAllCaps = false
+                setOnClickListener { selectedBusTarget = target; appendLog("Bus seleccionado: " + label); refreshEq() }
+                setTextColor(if (target == selectedBusTarget) 0xFF38BDF8.toInt() else Color.WHITE)
+            }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        }
+        root.addView(buses)
+        root.addView(section("CANALES  ·  FADERS"))
+        root.addView(text("M = Mute   S = Solo   EQ = editar ecualización. Los faders controlan el bus seleccionado.", 10f, 0xFF91A5B9.toInt()).apply { setPadding(0, 0, 0, dp(8)) })
+        val channelRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val strips = listOf("CH 1" to 0x00, "CH 2" to 0x01, "CH 3" to 0x02, "CH 4" to 0x03, "CH 5/6" to 0x04, "CH 7/8" to 0x05, "USB/BT" to 0x06, "MAIN" to 0x0f)
+        strips.forEach { (name, id) ->
+            channelRow.addView(createFaderStrip(name, id), LinearLayout.LayoutParams(dp(94), dp(300)).apply { setMargins(dp(3), 0, dp(3), 0) })
+        }
+        root.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = true; addView(channelRow) })
+        root.addView(section("ECUALIZADOR"))
+        eqTitle = text("MAIN · 9 BANDAS", 13f, Color.WHITE).apply { typeface = Typeface.DEFAULT_BOLD }
         root.addView(eqTitle)
-        root.addView(text("Arrastra cada punto verticalmente para ajustar la ganancia. La FLOW 8 fija las frecuencias: 4 bandas en canales y 9 en MAIN/monitores.", 11f, Color.LTGRAY).apply { setPadding(0, dp(5), 0, dp(8)) })
+        root.addView(text("Arrastra los puntos verticalmente para ajustar la ganancia. Las frecuencias son las que ofrece el hardware.", 10f, 0xFF91A5B9.toInt()).apply { setPadding(0, dp(4), 0, dp(8)) })
         eqView = EqGraph(this)
-        root.addView(eqView, LinearLayout.LayoutParams(-1, dp(260)))
-        root.addView(text("BANDAS  ·  GANANCIA", 11f, Color.rgb(65,190,255)).apply { setPadding(0, dp(8), 0, dp(4)) })
+        root.addView(eqView, LinearLayout.LayoutParams(-1, dp(245)))
+        root.addView(text("LECTURA DE BANDA  ·  Hz / dB", 10f, 0xFF38BDF8.toInt()).apply { setPadding(0, dp(10), 0, dp(5)) })
         val bandReadouts = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; tag = "readouts" }
-        root.addView(bandReadouts)
-        addReadouts(bandReadouts)
-        root.addView(section("FADERS"))
-        strips.forEach { (name, id) -> addFader(root, name, id) }
-        root.addView(section("REGISTRO DE CONEXIÓN"))
-        logView = text("Esperando conexión…", 10f, Color.rgb(145,168,190))
+        root.addView(bandReadouts); addReadouts(bandReadouts)
+        root.addView(section("MONITOR DE CONEXIÓN BLE"))
+        logView = text("Esperando conexión con FLOW 8…", 9f, 0xFF91A5B9.toInt()).apply {
+            setPadding(dp(10), dp(10), dp(10), dp(10)); setBackgroundColor(0xFF0E1A28.toInt())
+        }
         root.addView(logView)
         setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+    private fun createFaderStrip(name: String, strip: Int): View {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(5), dp(8), dp(5), dp(7))
+            setBackgroundColor(if (strip == selectedStrip) 0xFF183149.toInt() else 0xFF111D2A.toInt())
+        }
+        panel.addView(text(name, 11f, Color.WHITE).apply { typeface = Typeface.DEFAULT_BOLD })
+        panel.addView(text(if (strip == 4 || strip == 5) "STEREO" else "INPUT", 8f, 0xFF8297AD.toInt()))
+        val readout = text("−∞ dB", 10f, 0xFF65C9FF.toInt()).apply { setPadding(0, dp(5), 0, dp(3)) }
+        panel.addView(readout)
+        val fader = VerticalFader(this).apply {
+            value = 180
+            onValueChanged = { v ->
+                readout.text = if (v == 0) "−∞ dB" else String.format("%+.1f dB", (v - 180) / 10f)
+                if (ready) sendFrame(byteArrayOf(0x06, 0x01, strip.toByte(), selectedBusTarget.toByte(), v.toByte()))
+            }
+        }
+        panel.addView(fader, LinearLayout.LayoutParams(dp(72), 0, 1f))
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        buttons.addView(Button(this).apply {
+            text = "M"; textSize = 10f
+            setOnClickListener {
+                val active = tag != true; tag = active
+                setTextColor(if (active) 0xFFFF6969.toInt() else Color.WHITE)
+                if (ready) sendFrame(byteArrayOf(0x08, 0x01, strip.toByte(), (if (active) 1 else 0).toByte())) else appendLog("Conecta primero.")
+            }
+        }, LinearLayout.LayoutParams(0, dp(34), 1f))
+        buttons.addView(Button(this).apply {
+            text = "S"; textSize = 10f
+            setOnClickListener {
+                val active = tag != true; tag = active
+                setTextColor(if (active) 0xFFFFD166.toInt() else Color.WHITE)
+                if (ready) sendFrame(byteArrayOf(0x01, 0x01, strip.toByte(), (if (active) 1 else 0).toByte())) else appendLog("Conecta primero.")
+            }
+        }, LinearLayout.LayoutParams(0, dp(34), 1f))
+        panel.addView(buttons)
+        panel.addView(Button(this).apply { text = "EQ"; textSize = 9f; setOnClickListener { selectedStrip = strip; refreshEq() } })
+        return panel
+    }
+
+    inner class VerticalFader(ctx: Context) : View(ctx) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        var value = 180
+            set(v) { field = v.coerceIn(0, 255); invalidate() }
+        var onValueChanged: ((Int) -> Unit)? = null
+        private val topY get() = dp(10).toFloat()
+        private val bottomY get() = height - dp(10).toFloat()
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            paint.color = 0xFF2B4055.toInt(); paint.strokeWidth = dp(5).toFloat(); paint.strokeCap = Paint.Cap.ROUND
+            canvas.drawLine(cx, topY, cx, bottomY, paint)
+            for (i in 0..10) {
+                val yy = topY + (bottomY - topY) * i / 10f
+                paint.color = 0xFF60758A.toInt(); paint.strokeWidth = dp(if (i % 2 == 0) 2 else 1).toFloat()
+                canvas.drawLine(cx - dp(14), yy, cx - dp(8), yy, paint)
+            }
+            val knobY = bottomY - (value / 255f) * (bottomY - topY)
+            paint.color = 0xFF38BDF8.toInt(); paint.strokeWidth = dp(5).toFloat()
+            canvas.drawLine(cx, knobY, cx, bottomY, paint)
+            paint.color = 0xFFEAF7FF.toInt()
+            canvas.drawRoundRect(cx - dp(22), knobY - dp(7), cx + dp(22), knobY + dp(7), dp(4).toFloat(), dp(4).toFloat(), paint)
+            paint.color = 0xFF0A1724.toInt()
+            canvas.drawRoundRect(cx - dp(3), knobY - dp(4), cx + dp(3), knobY + dp(4), dp(2).toFloat(), dp(2).toFloat(), paint)
+        }
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.action) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    value = (((bottomY - event.y) / (bottomY - topY)) * 255f).roundToInt().coerceIn(0, 255)
+                    onValueChanged?.invoke(value); return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { parent?.requestDisallowInterceptTouchEvent(false); return true }
+            }
+            return true
+        }
     }
 
     private fun section(s: String) = text(s, 12f, Color.rgb(65,190,255)).apply {
